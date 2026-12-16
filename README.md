@@ -8,7 +8,7 @@
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2-FFC131?style=flat-square&logo=tauri&logoColor=black" />
   <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" />
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-embedded-003B57?style=flat-square&logo=sqlite&logoColor=white" />
-  <img alt="License" src="https://img.shields.io/badge/license-personal%20use-green?style=flat-square" />
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-green?style=flat-square" /></a>
 </p>
 
 <p align="center">
@@ -185,4 +185,4 @@ desktop/              Tauri 2 + React 19 桌面壳（侧边菜单 9 页 + 轻量
 
 ### 许可
 
-个人自用项目，仅供学习与交流，请勿用于商业分发；使用时请遵守各上游服务的条款。
+本项目采用 [MIT License](LICENSE)。使用时请遵守各上游服务的条款。
