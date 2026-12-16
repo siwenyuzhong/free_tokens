@@ -17,7 +17,7 @@
 
 FreeTokens 是一套面向个人的免费额度中转站：起一个本地网关，发一个 `sk-ft-xxx`，让 OpenCode、Cursor、Claude Code 等 AI 编码客户端通过它消费 WorkBuddy、Qoder、OpenCode、MiniMax、Loomy、Tabbit 等上游的免费模型与签到积分。后端是单个 Go 二进制，所有账号票据、sk、请求日志、签到记录和 Token 账本都落在本机 SQLite；另带一个 Tauri + React 桌面壳，把网关、密钥、模型、签到、日志全部搬进图形界面。
 
-> 边界约定：仅自用、仅自己的账号、不分享 sk、不批量注册、不破解验证码；服务默认只监听 `127.0.0.1`，不要暴露公网。
+> 边界约定：仅自用、仅自己的账号、不分享 sk、不批量注册、不破解验证码；服务默认只监听 `127.0.0.1`，不要暴露公网。安全策略与漏洞报告见 [SECURITY.md](SECURITY.md)。
 
 ---
 
@@ -185,4 +185,4 @@ desktop/              Tauri 2 + React 19 桌面壳（侧边菜单 9 页 + 轻量
 
 ### 许可
 
-本项目采用 [MIT License](LICENSE)。使用时请遵守各上游服务的条款。
+本项目采用 [MIT License](LICENSE)，允许按协议使用、修改与再分发；使用时请遵守各上游服务的条款。安全策略与使用边界见 [SECURITY.md](SECURITY.md)。
