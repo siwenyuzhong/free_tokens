@@ -1,0 +1,15 @@
+# 桌面壳：依赖、Rust 构建产物，以及由 go build 生成的 sidecar 二进制
+# （externalBin 要求文件名带 target triple，属于产物而不是源文件）。
+desktop/node_modules/
+.copher/
+bin/
+
+config.json
+freetokens
+freetokens.db
+freetokens.exe
+freetokens.log
+
+# IDE / 系统文件
+.idea/
+.DS_Store

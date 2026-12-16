@@ -1,0 +1,112 @@
+{
+  "listen": "127.0.0.1:3456",
+  "db_path": "freetokens.db",
+  "admin_token": "change-me-admin",
+  "providers": [
+    {
+      "id": "workbuddy",
+      "kind": "workbuddy",
+      "endpoint": "https://www.workbuddy.cn",
+      "platform": "workbuddy",
+      "accounts": [
+        {
+          "name": "me"
+        }
+      ],
+      "model_map": {}
+    },
+    {
+      "id": "openrouter",
+      "kind": "openaiapp",
+      "base_url": "https://openrouter.ai/api/v1",
+      "accounts": [
+        {
+          "name": "main",
+          "api_key": "sk-or-v1-your-key"
+        }
+      ],
+      "model_map": {
+        "free/qwen3-coder": "qwen/qwen3-coder:free"
+      }
+    },
+    {
+      "id": "opencode",
+      "kind": "openaiapp",
+      "base_url": "https://opencode.ai/inference/openai/v1",
+      "accounts": [
+        {
+          "name": "me",
+          "api_key": "在 opencode.ai/console 登录后创建 API key（免费模型 $0，不扣余额）"
+        }
+      ],
+      "model_map": {
+        "free/glm-5.3-flash": "glm-5.3-flash-free",
+        "free/deepseek-v4.1-flash": "deepseek-v4.1-flash-free",
+        "free/big-pickle": "big-pickle",
+        "free/longcat-2.5": "longcat-2.5-free"
+      }
+    },
+    {
+      "id": "deveco",
+      "kind": "deveco",
+      "accounts": [
+        { "name": "me" }
+      ],
+      "model_map": {}
+    },
+    {
+      "id": "qoder",
+      "kind": "qoder",
+      "site": "qoder",
+      "accounts": [
+        {
+          "name": "me",
+          "api_key": "pt_xxx（在 qoder.com 或 qoder.cn → 设置 → account/integrations 创建 Personal Access Token）"
+        }
+      ],
+      "model_map": {}
+    },
+    {
+      "id": "minimax",
+      "kind": "minimax",
+      "base_url": "https://agent.minimax.cn/mavis/api/v1/llm",
+      "chat_path": "/v1/messages",
+      "model_map": {
+        "minimax/m3": "MiniMax-M3",
+        "minimax/m3.1-flash": "MiniMax-M3.1-Flash"
+      },
+      "accounts": [
+        {
+          "name": "me"
+        }
+      ]
+    },
+    {
+      "id": "loomy",
+      "kind": "loomy",
+      "accounts": [
+        {
+          "name": "me"
+        }
+      ]
+    },
+    {
+      "id": "tabbit",
+      "kind": "tabbit",
+      "model_map": {
+        "tabbit/default": "default"
+      },
+      "accounts": [
+        {
+          "name": "me"
+        }
+      ]
+    }
+  ],
+  "groups": {
+    "cheap": [
+      "workbuddy",
+      "openrouter"
+    ]
+  }
+}

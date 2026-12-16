@@ -1,0 +1,30 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://**" }]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "binaries/freetokens",
+          "sidecar": true,
+          "args": [
+            "serve",
+            "-config",
+            { "validator": "^/.*" },
+            "-parent-pid",
+            { "validator": "^\\d+$" }
+          ]
+        }
+      ]
+    }
+  ]
+}
