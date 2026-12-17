@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"freetokens/internal/types"
 )
@@ -81,12 +84,76 @@ func ClassifyHTTPError(resp *http.Response, body []byte) error {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: upstream %d: %s", ErrAuth, resp.StatusCode, snippet(body))
 	case resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests:
-		return fmt.Errorf("%w: upstream %d: %s", ErrQuota, resp.StatusCode, snippet(body))
+		return quotaErrWithReset(resp.StatusCode, body)
 	case resp.StatusCode >= 500:
 		return fmt.Errorf("provider server error %d: %s", resp.StatusCode, snippet(body))
 	default:
 		return fmt.Errorf("provider error %d: %s", resp.StatusCode, snippet(body))
 	}
+}
+
+// quotaResetError is an ErrQuota that carries the reset time the upstream
+// announced (e.g. workbuddy 429 code 6004 "将在 …重置", resetAt unix seconds).
+type quotaResetError struct {
+	err     error
+	resetAt time.Time
+}
+
+func (e *quotaResetError) Error() string { return e.err.Error() }
+func (e *quotaResetError) Unwrap() error { return e.err }
+
+// QuotaResetAt returns when a quota error clears, as declared by the upstream
+// itself; zero when the error is not quota or carried no reset time.
+func QuotaResetAt(err error) time.Time {
+	var qe *quotaResetError
+	if errors.As(err, &qe) {
+		return qe.resetAt
+	}
+	return time.Time{}
+}
+
+// quotaErrWithReset wraps the body as ErrQuota, attaching the upstream's own
+// reset time when the JSON declares one, so the router can park the target
+// only until the window actually lifts instead of the blanket quota penalty.
+func quotaErrWithReset(status int, body []byte) error {
+	wrapped := fmt.Errorf("%w: upstream %d: %s", ErrQuota, status, snippet(body))
+	if reset, ok := parseResetAt(body); ok {
+		return &quotaResetError{err: wrapped, resetAt: reset}
+	}
+	return wrapped
+}
+
+// parseResetAt best-effort reads `resetAt` from a JSON error body: unix
+// seconds as a number or numeric string, or RFC3339. Looks at the top level
+// and one level down (workbuddy nests it under "extra"). A past value is
+// reported as absent — the caller keeps its default penalty for that case.
+func parseResetAt(body []byte) (time.Time, bool) {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return time.Time{}, false
+	}
+	candidates := []any{m["resetAt"]}
+	if extra, ok := m["extra"].(map[string]any); ok {
+		candidates = append(candidates, extra["resetAt"])
+	}
+	for _, c := range candidates {
+		var t time.Time
+		switch v := c.(type) {
+		case float64:
+			t = time.Unix(int64(v), 0)
+		case string:
+			s := strings.TrimSpace(v)
+			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+				t = time.Unix(n, 0)
+			} else if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+				t = parsed
+			}
+		}
+		if t.After(time.Now()) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func snippet(b []byte) string {

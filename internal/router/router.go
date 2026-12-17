@@ -297,6 +297,18 @@ func (p *Pool) Report(t Target, err error) {
 	switch {
 	case provider.IsQuota(err):
 		penalty = 6 * time.Hour
+		// 上游在错误里自带重置时间时（如 workbuddy 429 code 6004 的
+		// resetAt「将在 …重置」），冷却只封到窗口解除为止，而不是把
+		// 一个小时级的频率窗口放大成固定 6 小时。
+		if reset := provider.QuotaResetAt(err); !reset.IsZero() {
+			until := time.Until(reset)
+			if until < time.Minute {
+				until = time.Minute // 别让马上到点的窗口产生 0 秒冷却（反复打上游）
+			}
+			if until < penalty {
+				penalty = until
+			}
+		}
 	case provider.IsAuth(err):
 		penalty = 72 * time.Hour
 	default:

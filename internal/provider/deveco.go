@@ -290,7 +290,7 @@ func (p *DevEcoBridge) readMessages(ctx context.Context, sid string) ([]devMessa
 	return out, nil
 }
 
-func (p *DevEcoBridge) runOnce(ctx context.Context, sid, prompt string, live func(devEvent)) (string, types.Usage, string, error) {
+func (p *DevEcoBridge) runOnce(ctx context.Context, sid, prompt string, live func(devEvent)) (string, string, types.Usage, string, error) {
 	var usage types.Usage
 	// Subscribe before sending so no first token is missed.
 	var (
@@ -327,7 +327,7 @@ func (p *DevEcoBridge) runOnce(ctx context.Context, sid, prompt string, live fun
 	// DevEco's message endpoint takes the parts array, not opencode's `text`.
 	if err := p.callJSON(ctx, http.MethodPost, "/session/"+sid+"/message",
 		map[string]any{"parts": []map[string]string{{"type": "text", "text": prompt}}}, nil); err != nil {
-		return "", usage, "", err
+		return "", "", usage, "", err
 	}
 	// /session/{id}/wait blocks until the agent loop goes idle.
 	waitFor := func() error {
@@ -342,12 +342,12 @@ func (p *DevEcoBridge) runOnce(ctx context.Context, sid, prompt string, live fun
 	msgs, err := p.readMessages(ctx, sid)
 	if err != nil {
 		if waitErr != nil {
-			return "", usage, "", waitErr
+			return "", "", usage, "", waitErr
 		}
-		return "", usage, "", err
+		return "", "", usage, "", err
 	}
 
-	var text, failed strings.Builder
+	var text, reasoning, failed strings.Builder
 	for _, m := range msgs {
 		if m.Info.Role != "assistant" {
 			continue
@@ -364,13 +364,19 @@ func (p *DevEcoBridge) runOnce(ctx context.Context, sid, prompt string, live fun
 				}
 				text.WriteString(pt.Text)
 			}
+			if pt.Type == "reasoning" && pt.Text != "" {
+				if reasoning.Len() > 0 {
+					reasoning.WriteString("\n\n")
+				}
+				reasoning.WriteString(pt.Text)
+			}
 			if pt.State.Error != nil && pt.State.Error.Message != "" {
 				failed.WriteString(pt.State.Error.Message)
 			}
 		}
 	}
 	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	return text.String(), usage, failed.String(), nil
+	return text.String(), reasoning.String(), usage, failed.String(), nil
 }
 
 func (p *DevEcoBridge) drainWhileWaiting(events <-chan devEvent, wait func() error, live func(devEvent)) error {
@@ -463,12 +469,18 @@ func (p *DevEcoBridge) ChatStream(ctx context.Context, acc *Account, req *types.
 	}
 
 	if !req.Stream {
-		text, usage, failed, err := p.runOnce(ctx, sid, b.String(), nil)
+		text, _, usage, failed, err := p.runOnce(ctx, sid, b.String(), nil)
 		if err != nil {
 			return err
 		}
-		if failed != "" && text == "" {
+		if failed != "" {
 			return fmt.Errorf("deveco agent: %s", failed)
+		}
+		// An empty completion is not a valid answer: DevEco returns one when upstream
+		// rate-limits. Returning an error here lets the gateway fail over to another
+		// account instead of passing an empty content: "" back to the caller.
+		if strings.TrimSpace(text) == "" {
+			return fmt.Errorf("deveco agent: empty response from upstream (likely rate limited)")
 		}
 		content, _ := json.Marshal(text)
 		resp := types.ChatResponse{
@@ -487,38 +499,80 @@ func (p *DevEcoBridge) ChatStream(ctx context.Context, acc *Account, req *types.
 	}
 
 	var (
-		sentText strings.Builder
-		emitErr  error
+		sentText  strings.Builder
+		sentThink strings.Builder
+		emitErr   error
 	)
+	// On opencode-flavoured streams the request has an id: only deltas of THIS
+	// request's messages may be emitted (other sessions and older messages share
+	// the feed). A frame without properties.messageID stays delivered as before.
+	var messageID string
 	onEvent := func(ev devEvent) {
 		if emitErr != nil {
 			return
 		}
 		switch ev.Type {
+		case "message.updated":
+			// The new assistant message announces its id here.
+			if ev.Properties.MessageID != "" {
+				messageID = ev.Properties.MessageID
+			}
 		case "message.part.delta":
-			if ev.Properties.Field == "text" && ev.Properties.Delta != "" {
-				sentText.WriteString(ev.Properties.Delta)
-				emitErr = chunk(types.Delta{Content: ev.Properties.Delta}, "", false, nil)
+			if messageID != "" && ev.Properties.MessageID != messageID {
+				return
+			}
+			switch ev.Properties.Field {
+			case "text":
+				if ev.Properties.Delta != "" {
+					sentText.WriteString(ev.Properties.Delta)
+					emitErr = chunk(types.Delta{Content: ev.Properties.Delta}, "", false, nil)
+				}
+			case "reasoning":
+				// DevEco's reasoning part carries text in part updates and no delta
+				// events, but if a delta ever arrives it must go out on the
+				// reasoning channel instead of leaking into the answer.
+				if ev.Properties.Delta != "" {
+					sentThink.WriteString(ev.Properties.Delta)
+					emitErr = chunk(types.Delta{ReasoningContent: ev.Properties.Delta}, "", false, nil)
+				}
 			}
 		case "session.idle":
 			// finished below from the message history
 		}
 	}
-	text, usage, failed, err := p.runOnce(ctx, sid, b.String(), onEvent)
+	text, reasoning, usage, failed, err := p.runOnce(ctx, sid, b.String(), onEvent)
 	if err != nil {
 		return err
 	}
 	if emitErr != nil {
 		return emitErr
 	}
-	// Emit any text not delivered live (non-streaming upstream, reconnect, etc.).
-	if text != "" && text != sentText.String() {
-		if err := chunk(types.Delta{Content: text}, "", false, nil); err != nil {
-			return err
+	// DevEco sends the reasoning part's text only in the message history, never
+	// as a delta. Emit whatever has not gone out yet on the reasoning channel —
+	// never inside content, where it would show up in the visible answer.
+	if reasoning != "" && reasoning != sentThink.String() {
+		rest := strings.TrimPrefix(reasoning, sentThink.String())
+		if rest != "" {
+			if err := chunk(types.Delta{ReasoningContent: rest}, "", false, nil); err != nil {
+				return err
+			}
 		}
 	}
-	if failed != "" && text == "" {
+	// Emit any text not delivered live, but never re-send text that was already
+	// streamed: compare the remainder instead of the whole string.
+	if text != "" && text != sentText.String() {
+		rest := strings.TrimPrefix(text, sentText.String())
+		if rest != "" {
+			if err := chunk(types.Delta{Content: rest}, "", false, nil); err != nil {
+				return err
+			}
+		}
+	}
+	if failed != "" {
 		return fmt.Errorf("deveco agent: %s", failed)
+	}
+	if strings.TrimSpace(text) == "" {
+		return fmt.Errorf("deveco agent: empty response from upstream (likely rate limited)")
 	}
 	if err := chunk(types.Delta{}, "stop", true, &usage); err != nil {
 		return err

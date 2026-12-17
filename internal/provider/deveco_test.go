@@ -171,3 +171,83 @@ func TestDevECOChatStreamNonStreaming(t *testing.T) {
 		t.Errorf("usage = %+v", out.Usage)
 	}
 }
+
+func TestDevECOStreamReasoningAndNoDuplicateText(t *testing.T) {
+	const sid = "ses_test123"
+	// A server whose /event feed pushes text deltas matching the history text
+	// exactly, and whose history also has a reasoning part. The streamed text
+	// must not be sent a second time, and the reasoning part (which DevEco never
+	// emits as a delta) must reach the reasoning channel, never the content.
+	wantPass := "testpass"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		expected := "Basic " + base64.StdEncoding.EncodeToString([]byte("deveco:"+wantPass))
+		if r.Header.Get("Authorization") != expected {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.URL.Path == "/config/providers":
+			fmt.Fprint(w, `{"providers":[{"id":"deveco","models":{"DeepSeek-V4.1-Flash-1017":{}}}]}`)
+		case r.URL.Path == "/session" && r.Method == http.MethodPost:
+			fmt.Fprintf(w, `{"id":%q}`, sid)
+		case r.URL.Path == "/session/"+sid && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/session/"+sid+"/message" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/session/"+sid+"/message" && r.Method == http.MethodGet:
+			fmt.Fprintf(w, `[{"info":{"role":"user"},"parts":[{"type":"text","text":"hi"}]},`+
+				`{"info":{"role":"assistant","tokens":{"input":10,"output":4}},"parts":[{"type":"reasoning","text":"thinking hard"},{"type":"text","text":"OK"}]}]`)
+		case r.URL.Path == "/session/"+sid+"/wait":
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher := w.(http.Flusher)
+			fmt.Fprintf(w, "data: {\"type\":\"message.part.delta\",\"properties\":{\"sessionID\":%q,\"field\":\"text\",\"delta\":\"OK\"}}\n\n", sid)
+			flusher.Flush()
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := newDevECOWithService(t, srv)
+	req := &types.ChatRequest{
+		Model:    "DeepSeek-V4.1-Flash-1017",
+		Messages: []types.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Stream:   true,
+	}
+	var chunks [][]byte
+	err := p.ChatStream(context.Background(), &provider.Account{}, req, func(d []byte) error {
+		chunks = append(chunks, d)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var content, reasoning string
+	for _, c := range chunks {
+		if string(c) == "[DONE]" {
+			continue
+		}
+		var out struct {
+			Choices []struct {
+				Delta struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(c, &out) != nil || len(out.Choices) == 0 {
+			continue
+		}
+		content += out.Choices[0].Delta.Content
+		reasoning += out.Choices[0].Delta.ReasoningContent
+	}
+	if content != "OK" {
+		t.Errorf("content = %q, want %q (must not duplicate streamed text)", content, "OK")
+	}
+	if reasoning != "thinking hard" {
+		t.Errorf("reasoning_content = %q, want %q", reasoning, "thinking hard")
+	}
+}
