@@ -44,6 +44,7 @@ type Provider struct {
 	Directory  string `json:"directory"`   // opencode/deveco: session working directory
 
 	SessionFile string `json:"session_file"` // loomy: auth-session.json path (default: Loomy app's own location)
+	DBPath      string `json:"db_path"`      // cherry: cherrystudio.sqlite path (default: Cherry Studio app data dir)
 
 	RoomID         string `json:"room_id"`          // tabbit: fixed chat session id (default: newest existing session)
 	Ver            string `json:"ver"`              // tabbit: client version spoofed in x-req-ctx (default 1.24.11.0)
@@ -133,6 +134,12 @@ func (p *Provider) ToMiniMax() provider.MiniMaxConfig {
 	return provider.MiniMaxConfig{
 		ID: p.ID, BaseURL: p.BaseURL, ChatPath: p.ChatPath,
 		ModelMap: p.ModelMap, SessionFile: p.SessionFile, MaxTokens: p.MaxTokens,
+	}
+}
+
+func (p *Provider) ToCherry() provider.CherryConfig {
+	return provider.CherryConfig{
+		ID: p.ID, BaseURL: p.BaseURL, ModelMap: p.ModelMap, DBPath: p.DBPath,
 	}
 }
 

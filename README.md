@@ -72,6 +72,7 @@ pkill -f "freetokens serve" && ./freetokens serve -config config.json &
 | minimax | `kind=minimax`（复用 `anthropic` 协议 + 本地登录态） | 本机 MiniMax Code 登录一次 | 跟随本地登录态 |
 | loomy | 无密钥；accounts 只要 `name` | 本机 Loomy 客户端登录一次 | 跟随 Loomy 登录态，自动读取 |
 | tabbit | 无密钥；accounts 只要 `name` | 本机 Tabbit 浏览器登录一次 | 读取本地 Cookie，自动续期 |
+| cherry | 无密钥；accounts 只要 `name` | 在 Cherry Studio 里开启「API Gateway」并保持应用运行 | 读取本地设置，跟随网关运行状态 |
 | anthropic | `base_url` + `api_key` | 无 | 凭 key 长期 |
 
 `config.json` 结构（完整示例见 `config.example.json`）：
@@ -84,7 +85,7 @@ pkill -f "freetokens serve" && ./freetokens serve -config config.json &
   "providers": [
     {
       "id": "qoder",
-      "kind": "qoder",                 // openaiapp | anthropic | qoder | workbuddy | opencode | deveco | minimax | loomy | tabbit
+      "kind": "qoder",                 // openaiapp | anthropic | qoder | workbuddy | opencode | deveco | minimax | loomy | cherry | tabbit
       "site": "qoder",                 // qoder | qoder-cn
       "accounts": [{ "name": "me", "api_key": "pt_xxx" }],
       "model_map": {}                  // 留空 {} = 启动时自动发现
@@ -99,7 +100,7 @@ pkill -f "freetokens serve" && ./freetokens serve -config config.json &
 | 分组 | 模块 |
 | --- | --- |
 | 协议入口 | OpenAI 兼容 `/v1/chat/completions` · Anthropic `/v1/messages`（双面翻译） · `/v1/models` · `/healthz` |
-| 上游 Provider | Qoder · WorkBuddy · OpenCode · DevEco · MiniMax · Loomy · Tabbit · OpenRouter / OpenAI 兼容 · 通用 Anthropic |
+| 上游 Provider | Qoder · WorkBuddy · OpenCode · DevEco · MiniMax · Loomy · Cherry Studio · Tabbit · OpenRouter / OpenAI 兼容 · 通用 Anthropic |
 | 账号池路由 | 会话粘性（30 分钟） · 声明顺序路由 · 失败自动 failover · 冷却惩罚 · 模型分组 `groups` |
 | 密钥与配额 | sk 签发 / 列表 / 吊销 · 每日 token 预算 · 管理接口 `/admin/*` |
 | 签到 | 后台 30 分钟轮询（每账号每日一次） · CLI 手动 / `-force` 强制 · 签到历史 |
@@ -109,7 +110,7 @@ pkill -f "freetokens serve" && ./freetokens serve -config config.json &
 ### 能做什么
 
 - **双协议网关**：同时接收 OpenAI 与 Anthropic 协议请求，`/v1/messages` 自动双向翻译，Claude Code 可直接接入
-- **多上游复用**：读取本机应用的登录态（WorkBuddy、Qoder PAT、OpenCode、DevEco、MiniMax、Loomy、Tabbit），不填密钥也能用
+- **多上游复用**：读取本机应用的登录态（WorkBuddy、Qoder PAT、OpenCode、DevEco、MiniMax、Loomy、Cherry Studio、Tabbit），不填密钥也能用
 - **智能路由**：同一对话 30 分钟内固定同一账号吃上游 prompt 缓存；按声明顺序服务、失败自动 failover；流式请求只在首字节前可 failover
 - **冷却惩罚**：配额耗尽 6h、凭据失效 72h、一般故障 3min；`/admin/pool` 可看每个账号的冷却状态
 - **自动签到**：后台每 30 分钟轮询一次，每账号每天只签一次；遇到验证码类签到不破解，报错后手动在官方页面完成
@@ -172,7 +173,7 @@ curl -H "Authorization: Bearer <admin_token>" \
 cmd/freetokens        CLI（serve / key / models / checkin / login）
 internal/config       config.json 结构与 provider 转换
 internal/gateway      HTTP 入口：sk 鉴权、预算、/v1/chat/completions、/v1/messages(Anthropic 双面翻译)、桌面控制面
-internal/provider     各上游适配：openaiapp、anthropic、qoder、workbuddy、opencode、deveco、minimax、loomy、tabbit
+internal/provider     各上游适配：openaiapp、anthropic、qoder、workbuddy、opencode、deveco、minimax、loomy、cherry、tabbit
 internal/router       账号池：顺序路由、冷却、会话粘滞、模型分组
 internal/store        SQLite：api key、请求日志、签到日志、票据、Token账本
 internal/checkin      30 分钟签到轮询（每天每账号一次）

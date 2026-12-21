@@ -91,6 +91,16 @@
       ]
     },
     {
+      "id": "cherry",
+      "kind": "cherry",
+      "model_map": {},
+      "accounts": [
+        {
+          "name": "local"
+        }
+      ]
+    },
+    {
       "id": "tabbit",
       "kind": "tabbit",
       "model_map": {
