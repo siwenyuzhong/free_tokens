@@ -311,6 +311,9 @@ func (p *Pool) Report(t Target, err error) {
 		}
 	case provider.IsAuth(err):
 		penalty = 72 * time.Hour
+	case provider.IsSuspended(err):
+		// 账号被上游停用（SCNet 431）：重登也没用，冷却但不按凭据失效处理。
+		penalty = 24 * time.Hour
 	default:
 		penalty = 3 * time.Minute // transient upstream failure
 	}

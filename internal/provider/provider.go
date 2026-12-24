@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,11 @@ var ErrQuota = errors.New("provider quota exhausted")
 
 // ErrAuth means the account credential is dead (expired/revoked/banned).
 var ErrAuth = errors.New("provider auth failed")
+
+// ErrAccountSuspended means the upstream account itself is suspended by the
+// vendor (e.g. SCNet returns HTTP 431 "Account Suspension"). Not a credential
+// problem: the session is still valid, so re-login cannot fix it.
+var ErrAccountSuspended = errors.New("provider account suspended")
 
 // Provider talks to one third-party app or API vendor.
 type Provider interface {
@@ -83,6 +89,11 @@ func ClassifyHTTPError(resp *http.Response, body []byte) error {
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: upstream %d: %s", ErrAuth, resp.StatusCode, snippet(body))
+	case resp.StatusCode == http.StatusRequestHeaderFieldsTooLarge && bytes.Contains(body, []byte("Account Suspension")):
+		// SCNet only: HTTP 431 means the account itself is suspended
+		// (quota/欠费), not a broken credential — keep it out of the
+		// re-login path so the desktop shows the real cause.
+		return fmt.Errorf("%w: upstream 431 Account Suspension", ErrAccountSuspended)
 	case resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests:
 		return quotaErrWithReset(resp.StatusCode, body)
 	case resp.StatusCode >= 500:
@@ -167,5 +178,8 @@ func snippet(b []byte) string {
 // IsQuota / IsAuth helpers for the router's failover decision.
 func IsQuota(err error) bool { return errors.Is(err, ErrQuota) }
 func IsAuth(err error) bool  { return errors.Is(err, ErrAuth) }
+func IsSuspended(err error) bool {
+	return errors.Is(err, ErrAccountSuspended)
+}
 
 func EncodeJSON(v any) ([]byte, error) { return json.Marshal(v) }

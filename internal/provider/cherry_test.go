@@ -59,7 +59,7 @@ func gatewayServer(t *testing.T, wantKey string) *httptest.Server {
 		switch r.URL.Path {
 		case "/v1/models":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"data":[{"id":"openai/gpt-4o-mini"},{"id":"anthropic/claude-sonnet"}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"openai/gpt-4o-mini"},{"id":"cherryin:deepseek/deepseek-v3.2(free)"}]}`)
 		case "/v1/chat/completions":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n")
@@ -97,6 +97,19 @@ func TestCherryReadsGatewayFromLocalSettings(t *testing.T) {
 	}
 	if len(models) != 2 || models[0] != "openai/gpt-4o-mini" {
 		t.Fatalf("models = %v", models)
+	}
+}
+
+func TestCherryModelsDetailedMarksFree(t *testing.T) {
+	srv := gatewayServer(t, "cs-sk-from-cherry")
+	db := writeCherryDB(t, true, "127.0.0.1", "cs-sk-from-cherry", portOf(t, srv.URL))
+	ch := provider.NewCherry(provider.CherryConfig{ID: "cherry", DBPath: db})
+	descs, err := ch.ModelsDetailed(context.Background(), &provider.Account{Name: "local"})
+	if err != nil {
+		t.Fatalf("ModelsDetailed: %v", err)
+	}
+	if len(descs) != 2 || descs[0].Free || !descs[1].Free || descs[1].DisplayName != "deepseek/deepseek-v3.2(free)" {
+		t.Fatalf("descs = %+v", descs)
 	}
 }
 

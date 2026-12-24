@@ -135,6 +135,48 @@ func (p *Cherry) Models(ctx context.Context, acc *Account) ([]string, error) {
 	return inner.Models(ctx, resolved)
 }
 
+// ModelsDetailed exposes the gateway's display names and marks free models.
+// Cherry's gateway only returns id/object/created/owned_by; free credit models
+// carry a "(free)" suffix or ":free" prefix in their id, as in Cherry Studio.
+func (p *Cherry) ModelsDetailed(ctx context.Context, acc *Account) ([]ModelDesc, error) {
+	inner, resolved, err := p.resolve(acc)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := inner.Models(ctx, resolved)
+	if err != nil {
+		return nil, err
+	}
+	descs := make([]ModelDesc, 0, len(ids))
+	for _, id := range ids {
+		descs = append(descs, ModelDesc{
+			Name:        id,
+			DisplayName: cherryDisplayName(id),
+			Free:        cherryModelFree(id),
+		})
+	}
+	return descs, nil
+}
+
+func cherryModelFree(id string) bool {
+	name := strings.ToLower(id)
+	if idx := strings.LastIndex(name, ":"); idx >= 0 {
+		name = name[idx+1:]
+	}
+	return strings.HasSuffix(name, "(free)") ||
+		strings.HasPrefix(name, "free/") ||
+		strings.HasPrefix(name, "free-") ||
+		strings.HasPrefix(name, "free:")
+}
+
+// cherryDisplayName strips the provider prefix for the upstream display name.
+func cherryDisplayName(id string) string {
+	if idx := strings.Index(id, ":"); idx >= 0 {
+		return strings.TrimSpace(id[idx+1:])
+	}
+	return id
+}
+
 func (p *Cherry) ChatStream(ctx context.Context, acc *Account, req *types.ChatRequest, emit func([]byte) error) error {
 	inner, resolved, err := p.resolve(acc)
 	if err != nil {

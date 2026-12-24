@@ -43,7 +43,7 @@ type Provider struct {
 	ServiceDir string `json:"service_dir"` // opencode/deveco: dir holding service.json (default ~/.config/<kind>)
 	Directory  string `json:"directory"`   // opencode/deveco: session working directory
 
-	SessionFile string `json:"session_file"` // loomy: auth-session.json path (default: Loomy app's own location)
+	SessionFile string `json:"session_file"` // loomy/scnet: app session file path (default: app's own location)
 	DBPath      string `json:"db_path"`      // cherry: cherrystudio.sqlite path (default: Cherry Studio app data dir)
 
 	RoomID         string `json:"room_id"`          // tabbit: fixed chat session id (default: newest existing session)
@@ -153,6 +153,12 @@ func (p *Provider) ToDevEcoBridge() provider.DevEcoBridgeConfig {
 	return provider.DevEcoBridgeConfig{
 		ID: p.ID, Endpoint: p.Endpoint, Password: p.Password,
 		ServiceDir: p.ServiceDir, ModelMap: p.ModelMap, Directory: p.Directory,
+	}
+}
+
+func (p *Provider) ToScnet() provider.ScnetConfig {
+	return provider.ScnetConfig{
+		ID: p.ID, BaseURL: p.BaseURL, ModelMap: p.ModelMap, SessionFile: p.SessionFile,
 	}
 }
 

@@ -112,7 +112,7 @@ pkill -f "freetokens serve" && ./freetokens serve -config config.json &
 - **双协议网关**：同时接收 OpenAI 与 Anthropic 协议请求，`/v1/messages` 自动双向翻译，Claude Code 可直接接入
 - **多上游复用**：读取本机应用的登录态（WorkBuddy、Qoder PAT、OpenCode、DevEco、MiniMax、Loomy、Cherry Studio、Tabbit），不填密钥也能用
 - **智能路由**：同一对话 30 分钟内固定同一账号吃上游 prompt 缓存；按声明顺序服务、失败自动 failover；流式请求只在首字节前可 failover
-- **冷却惩罚**：配额耗尽 6h、凭据失效 72h、一般故障 3min；`/admin/pool` 可看每个账号的冷却状态
+- **冷却惩罚**：配额耗尽 6h、凭据失效 72h、账号停用 24h、一般故障 3min；`/admin/pool` 可看每个账号的冷却状态
 - **自动签到**：后台每 30 分钟轮询一次，每账号每天只签一次；遇到验证码类签到不破解，报错后手动在官方页面完成
 - **自己的 sk**：`sk-ft-xxx` 鉴权，可设置每日 token 预算，随时吊销；请求日志与用量按天统计
 - **桌面版**：Tauri 壳内嵌同一个 Go 二进制作为 sidecar，网关状态灯、实时日志、密钥管理、模型列表、签到、用量图表一屏搞定；admin token 每次启动随机生成，强杀 App 时 sidecar 2 秒内自退

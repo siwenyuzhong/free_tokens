@@ -215,6 +215,8 @@ func (s *Server) serveJSON(r *http.Request, w http.ResponseWriter, key *store.AP
 		code, class = http.StatusTooManyRequests, "insufficient_quota"
 	} else if provider.IsAuth(lastErr) {
 		code, class = http.StatusServiceUnavailable, "account_unavailable"
+	} else if provider.IsSuspended(lastErr) {
+		code, class = http.StatusForbidden, "account_suspended"
 	}
 	openaiError(w, code, "all accounts failed: "+lastErr.Error(), class)
 	s.logRequest(key, candidates[0], req, nil, "error")
@@ -256,7 +258,15 @@ func (s *Server) serveStream(r *http.Request, w http.ResponseWriter, key *store.
 			lastErr = fmt.Errorf("%s/%s returned no data", t.Provider.ID(), t.Account.Name)
 		}
 	}
-	openaiError(w, http.StatusBadGateway, "all accounts failed: "+lastErr.Error(), "upstream_error")
+	class, code := "upstream_error", http.StatusBadGateway
+	if provider.IsQuota(lastErr) {
+		class, code = "insufficient_quota", http.StatusTooManyRequests
+	} else if provider.IsAuth(lastErr) {
+		class, code = "account_unavailable", http.StatusServiceUnavailable
+	} else if provider.IsSuspended(lastErr) {
+		class, code = "account_suspended", http.StatusForbidden
+	}
+	openaiError(w, code, "all accounts failed: "+lastErr.Error(), class)
 	s.logRequest(key, candidates[0], req, nil, "error")
 }
 

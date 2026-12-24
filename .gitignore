@@ -5,10 +5,17 @@ desktop/node_modules/
 bin/
 
 config.json
-freetokens
-freetokens.db
-freetokens.exe
 freetokens.log
+
+freetokens.db
+freetokens.db-shm
+freetokens.db-wal
+
+freetokens.exe
+freetokens
+freetokens-scnet
+
+new_start.sh
 
 # IDE / 系统文件
 .idea/

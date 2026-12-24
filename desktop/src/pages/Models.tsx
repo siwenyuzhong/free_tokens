@@ -47,7 +47,7 @@ export default function Models() {
                 <tr key={r.provider + "/" + r.model}>
                   <td>
                     <span className="mono">{r.model}</span>{" "}
-                    {(r.free || /(^|[/\-_:])free([/\-_:]|$)/i.test(r.model)) && (
+                    {(r.free || /(^|[/\-_:])free([/\-_:]|$|\))/i.test(r.model)) && (
                       <span className="tag" style={{ color: "#15803d", background: "#f0fdf4" }}>免费</span>
                     )}{" "}
                     <button className="btn small secondary" onClick={() => copy(r.model, toast)}>

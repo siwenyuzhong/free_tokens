@@ -10,7 +10,10 @@ import (
 
 func TestClassifyHTTPError429CarriesUpstreamResetAt(t *testing.T) {
 	// workbuddy 429 code 6004: resetAt unix seconds, also nested under extra.
-	body := []byte(`{"code":6004,"msg":"您的使用量已超出频率限制","resetAt":1797475023,"extra":{"resetAt":1797475023}}`)
+	// Use a future timestamp: parseResetAt ignores a past window (that is a
+	// stale test value, and treating it as valid would park a target forever).
+	reset := time.Now().Add(time.Hour).Unix()
+	body := []byte(`{"code":6004,"msg":"您的使用量已超出频率限制","resetAt":` + strconv.FormatInt(reset, 10) + `,"extra":{"resetAt":` + strconv.FormatInt(reset, 10) + `}}`)
 	resp := &http.Response{StatusCode: http.StatusTooManyRequests}
 
 	err := ClassifyHTTPError(resp, body)
@@ -18,13 +21,12 @@ func TestClassifyHTTPError429CarriesUpstreamResetAt(t *testing.T) {
 	if !IsQuota(err) {
 		t.Fatalf("429 must classify as quota: %v", err)
 	}
-	reset := QuotaResetAt(err)
-	if reset.IsZero() {
+	got := QuotaResetAt(err)
+	if got.IsZero() {
 		t.Fatalf("resetAt must be extracted from the body: %v", err)
 	}
-	want := time.Unix(1797475023, 0)
-	if !reset.Equal(want) {
-		t.Fatalf("resetAt = %v, want %v", reset, want)
+	if !got.Equal(time.Unix(reset, 0)) {
+		t.Fatalf("resetAt = %v, want %v", got, time.Unix(reset, 0))
 	}
 	if !strings.Contains(err.Error(), "6004") {
 		t.Fatalf("error text must keep the upstream snippet: %v", err)
