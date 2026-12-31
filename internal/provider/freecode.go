@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -218,6 +219,14 @@ func (p *FreeCodeBridge) callJSON(ctx context.Context, method, path string, body
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			// The serve on the port is somebody else's (the app booted
+			// one with a random password) — the config password cannot
+			// work against it. Replace it with a serve we own: kill the
+			// listener, boot our own with the app's login state, and
+			// use the password it prints.
+			if p.replaceServe() == nil {
+				continue
+			}
 			if err := p.loadService(); err != nil {
 				return err
 			}
@@ -273,9 +282,10 @@ func (p *FreeCodeBridge) spawnServe() error {
 	}
 	cmd := exec.Command(bin, "serve", "--hostname=127.0.0.1", "--port="+u.Port())
 	home, _ := os.UserHomeDir()
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"XDG_DATA_HOME="+filepath.Join(home, "Library", "Application Support", "cc.freewriting.freecode.desktop", "core"),
 	)
+	cmd.Env = env
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -315,6 +325,36 @@ func (p *FreeCodeBridge) spawnServe() error {
 	p.spawned = s
 	p.mu.Unlock()
 	return nil
+}
+
+// replaceServe swaps the listener on the configured port for one this
+// bridge owns: kills whatever holds the port (the app's own serve with a
+// random password, or an older boot of ours) and spawns a fresh serve
+// whose password we capture. Used when a call comes back 401 — the
+// config password cannot work against a serve we did not start.
+func (p *FreeCodeBridge) replaceServe() error {
+	u, err := url.Parse(p.endpoint)
+	if err != nil || u.Port() == "" {
+		return fmt.Errorf("freecode endpoint %q has no port to replace", p.endpoint)
+	}
+	killListener("127.0.0.1:" + u.Port())
+	return p.spawnServe()
+}
+
+// killListener stops whatever process listens on addr (loopback only).
+func killListener(addr string) {
+	if !strings.HasPrefix(addr, "127.0.0.1:") {
+		return
+	}
+	out, err := exec.Command("lsof", "-ti", "tcp:"+strings.TrimPrefix(addr, "127.0.0.1:"), "-sTCP:LISTEN").Output()
+	if err != nil {
+		return
+	}
+	for _, pid := range strings.Fields(string(out)) {
+		if n, err := strconv.Atoi(pid); err == nil && n > 0 {
+			_ = syscall.Kill(n, syscall.SIGTERM)
+		}
+	}
 }
 
 // probe checks whether something listens on addr.
