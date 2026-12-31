@@ -70,11 +70,78 @@ fn dot_image(rgb: [u8; 3]) -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, S, S)
 }
 
+#[cfg(target_os = "macos")]
+fn set_status_title(up: bool, label: &str) -> bool {
+    use objc2_app_kit::{
+        NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSStatusBar,
+        NSStatusItem,
+    };
+    use objc2_foundation::{
+        MainThreadMarker, NSMutableAttributedString, NSArray, NSObjectNSKeyValueCoding, NSRange,
+        NSString,
+    };
+
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    // macOS NSMenu drops custom IconMenuItem images on highlighted rows;
+    // draw a small (9pt) green/gray dot as an attributed title glyph.
+    let text = format!("●  {label}");
+    let ns_text = NSString::from_str(&text);
+    let attr = NSMutableAttributedString::initWithString(mtm.alloc(), &ns_text);
+    unsafe {
+        let full = NSRange::new(0, ns_text.length());
+        attr.addAttribute_value_range(NSFontAttributeName, &NSFont::menuFontOfSize(0.0), full);
+        attr.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), full);
+        let dot_range = NSRange::new(0, "●  ".encode_utf16().count());
+        attr.addAttribute_value_range(NSFontAttributeName, &NSFont::menuFontOfSize(9.0), dot_range);
+        let color = if up { NSColor::systemGreenColor() } else { NSColor::systemGrayColor() };
+        attr.addAttribute_value_range(NSForegroundColorAttributeName, &color, dot_range);
+    }
+    // Find the status item's menu via NSStatusBar's KVC list (the app's
+    // own tray item is the one whose menu holds our status label).
+    let bar = NSStatusBar::systemStatusBar();
+    let key = NSString::from_str("_statusItems");
+    let Some(items) = (unsafe { bar.valueForKey(&key) }) else { return false };
+    let Ok(items) = items.downcast::<NSArray>() else { return false };
+    for i in 0..items.count() {
+        let item = unsafe { items.objectAtIndex(i) };
+        let Ok(item) = item.downcast::<NSStatusItem>() else { continue };
+        let Some(menu) = item.menu(mtm) else { continue };
+        let applied = unsafe { apply_status_title(&menu, &attr) };
+        if applied {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn apply_status_title(
+    menu: &objc2::rc::Retained<objc2_app_kit::NSMenu>,
+    attr: &objc2::rc::Retained<objc2_foundation::NSMutableAttributedString>,
+) -> bool {
+    for i in 0..menu.numberOfItems() {
+        if let Some(mi) = menu.itemAtIndex(i) {
+            let title = mi.title().to_string();
+            if title.contains("网关运行中") || title.contains("网关未运行") || title.contains("●") {
+                mi.setAttributedTitle(Some(attr.as_ref()));
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn refresh(app: &AppHandle) {
     let st = app.state::<TrayState>();
     let up = gateway_running();
-    let _ = st.status.set_text(if up { "网关运行中 · 127.0.0.1:3456" } else { "网关未运行" });
-    let _ = st.status.set_icon(Some(dot_image(if up { [52, 199, 89] } else { [142, 142, 147] })));
+    let label = if up { "网关运行中 · 127.0.0.1:3456" } else { "网关未运行" };
+    let _ = st.status.set_text(if up { format!("🟢 {label}") } else { format!("⚪ {label}") });
+    #[cfg(target_os = "macos")]
+    if set_status_title(up, label) {
+        // Attributed title replaced the emoji with a smaller colored dot.
+    } else {
+        // KVC fallback failed; the 🟢/⚪ text above stays visible.
+    }
     let _ = st.toggle.set_text(if up { "关闭网关" } else { "启动网关" });
     let _ = st.tray.set_tooltip(Some(if up { "FreeTokens · 网关运行中" } else { "FreeTokens · 网关未运行" }));
 }

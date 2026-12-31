@@ -10,6 +10,7 @@ export default function Settings() {
   const [raw, setRaw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState("");
   const { toast, node } = useToast();
 
   const refresh = () =>
@@ -22,6 +23,7 @@ export default function Settings() {
 
   useEffect(() => {
     refresh();
+    invoke<string>("app_version").then(setVersion).catch(() => {});
   }, []);
 
   const save = async () => {
@@ -104,6 +106,13 @@ export default function Settings() {
         <div className="muted">
           会把该 config.json 与同目录的 SQLite 数据库（sk、签到史、WorkBuddy/Qoder 票据）复制到应用数据目录并接管。
           导入前请先停掉 CLI 的 serve，否则 WAL 文件里可能还有未落盘的数据。原文件不会被修改。
+        </div>
+      </div>
+
+      <div className="card">
+        <h3>关于</h3>
+        <div className="row muted">
+          版本号：<span className="mono">{version || "…"}</span>
         </div>
       </div>
       {node}

@@ -2,6 +2,11 @@ mod config_store;
 mod sidecar;
 mod tray;
 
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -10,6 +15,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(sidecar::SidecarState::default())
         .invoke_handler(tauri::generate_handler![
+            app_version,
             sidecar::get_admin_token,
             sidecar::restart_sidecar,
             config_store::import_config,
