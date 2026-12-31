@@ -53,15 +53,15 @@ fn gateway_running() -> bool {
 }
 
 fn dot_image(rgb: [u8; 3]) -> tauri::image::Image<'static> {
-    // muda scales menu icons to 18pt height: a 16px dot on a 36px canvas
-    // renders as an 8pt dot, about half the size of the 🟢 emoji
+    // muda scales menu icons to 18pt height: a 24px dot on a 36px canvas
+    // renders as a 12pt dot, clearly visible next to the status text.
     const S: u32 = 36;
     let mut rgba = vec![0u8; (S * S * 4) as usize];
     let c = (S as f64 - 1.0) / 2.0;
     for y in 0..S {
         for x in 0..S {
             let d = ((x as f64 - c).powi(2) + (y as f64 - c).powi(2)).sqrt();
-            let a = (8.0 - d + 0.5).clamp(0.0, 1.0);
+            let a = (12.0 - d + 0.5).clamp(0.0, 1.0);
             let i = ((y * S + x) * 4) as usize;
             rgba[i..i + 3].copy_from_slice(&rgb);
             rgba[i + 3] = (a * 255.0) as u8;
