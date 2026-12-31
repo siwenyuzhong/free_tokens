@@ -156,6 +156,20 @@ func (p *Provider) ToDevEcoBridge() provider.DevEcoBridgeConfig {
 	}
 }
 
+func (p *Provider) ToPhanthyBridge() provider.PhanthyBridgeConfig {
+	return provider.PhanthyBridgeConfig{
+		ID: p.ID, Endpoint: p.Endpoint, Password: p.Password,
+		ServiceDir: p.ServiceDir, ModelMap: p.ModelMap, Directory: p.Directory,
+	}
+}
+
+func (p *Provider) ToFreeCodeBridge() provider.FreeCodeBridgeConfig {
+	return provider.FreeCodeBridgeConfig{
+		ID: p.ID, Endpoint: p.Endpoint, Password: p.Password,
+		ServiceDir: p.ServiceDir, ModelMap: p.ModelMap, Directory: p.Directory,
+	}
+}
+
 func (p *Provider) ToScnet() provider.ScnetConfig {
 	return provider.ScnetConfig{
 		ID: p.ID, BaseURL: p.BaseURL, ModelMap: p.ModelMap, SessionFile: p.SessionFile,

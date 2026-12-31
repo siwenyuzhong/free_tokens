@@ -9,9 +9,7 @@
       "endpoint": "https://www.workbuddy.cn",
       "platform": "workbuddy",
       "accounts": [
-        {
-          "name": "me"
-        }
+        { "name": "me" }
       ],
       "model_map": {}
     },
@@ -111,12 +109,27 @@
           "name": "me"
         }
       ]
+    },
+    {
+      "id": "phanthy",
+      "kind": "phanthy",
+      "endpoint": "http://127.0.0.1:50087",
+      "model_map": {
+        "phanthy/Phai-A1": "Phai-A1",
+        "phanthy/Phanthy-fast": "Phanthy-fast"
+      },
+      "accounts": [
+        {
+          "name": "me"
+        }
+      ]
     }
   ],
   "groups": {
     "cheap": [
       "workbuddy",
-      "openrouter"
+      "openrouter",
+      "phanthy"
     ]
   }
 }

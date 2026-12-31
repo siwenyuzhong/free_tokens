@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { health } from "./api";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { msg, useToast } from "./ui";
 import Gateway from "./pages/Gateway";
 import Keys from "./pages/Keys";
@@ -45,6 +46,7 @@ export default function App() {
 
   const Cur = PAGES.find((p) => p.key === page)!.el;
   return (
+    <ErrorBoundary>
     <>
       <div className="sidebar">
         <div className="logo">
@@ -87,5 +89,6 @@ export default function App() {
       </div>
       {toastNode}
     </>
+    </ErrorBoundary>
   );
 }

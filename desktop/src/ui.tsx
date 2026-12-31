@@ -52,7 +52,7 @@ export function provStyle(name: string): CSSProperties {
     while (used.has(i % PROV_PALETTE.length) && i < PROV_PALETTE.length) i++;
     provColorIdx.set(name, i % PROV_PALETTE.length);
   }
-  const [fg, bg] = PROV_PALETTE[i];
+  const [fg, bg] = PROV_PALETTE[i % PROV_PALETTE.length];
   return { color: fg, background: bg, border: `1px solid ${fg}33` };
 }
 

@@ -239,7 +239,7 @@ var agentRules = []map[string]string{
 // below has to say so explicitly.
 const bridgePrompt = `You are running as the execution backend for another coding agent. That agent has already decided what to do and is relaying a conversation with you.
 
-Use your own tools (read, glob, grep, edit, write, shell, webfetch) to actually carry out the request. Do not describe what you would do — do it, then report what you actually observed. Work inside the session's working directory unless the request names another path.
+For this conversation, answer directly in prose. Do not use any tools, do not explore any working directory, do not describe what you would do — just give the answer the request asks for, then stop.
 
 `
 

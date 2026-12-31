@@ -34,7 +34,12 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     }
     throw new Error(msg || `HTTP ${resp.status}`);
   }
-  return (text ? JSON.parse(text) : null) as T;
+  if (!text) return null as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`网关返回了无法解析的响应（${path}）`);
+  }
 }
 
 export async function health(): Promise<boolean> {

@@ -84,6 +84,14 @@ type ModelDescriber interface {
 	ModelsDetailed(ctx context.Context, acc *Account) ([]ModelDesc, error)
 }
 
+// Cleaner is implemented by providers that own a subprocess (e.g. freecode's
+// spawned serve). Called once at gateway shutdown so the subprocess does
+// not outlive the gateway as an orphan. A provider that did not spawn the
+// subprocess leaves it alone.
+type Cleaner interface {
+	Stop()
+}
+
 // ClassifyHTTPError maps an upstream response to a routing error class.
 func ClassifyHTTPError(resp *http.Response, body []byte) error {
 	switch {
