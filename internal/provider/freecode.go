@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -61,6 +60,10 @@ type FreeCodeBridge struct {
 	endpoint string
 	password string
 	spawned  *spawnedServe // serve we spawned ourselves; nil when we probed an existing one
+
+	// bootMu serialises serve boot/replacement so concurrent requests never
+	// spawn competing serves on the same port or kill each other's process.
+	bootMu sync.Mutex
 }
 
 // spawnedServe is the serve process this bridge started. Its Wait goroutine
@@ -73,7 +76,7 @@ type spawnedServe struct {
 }
 
 func NewFreeCodeBridge(cfg FreeCodeBridgeConfig) *FreeCodeBridge {
-	return &FreeCodeBridge{cfg: cfg, http: &http.Client{Timeout: 0}}
+	return &FreeCodeBridge{cfg: cfg, http: &http.Client{Timeout: 45 * time.Second}}
 }
 
 func (p *FreeCodeBridge) ID() string   { return p.cfg.ID }
@@ -193,8 +196,12 @@ func (p *FreeCodeBridge) callJSON(ctx context.Context, method, path string, body
 		p.mu.Lock()
 		url := p.endpoint + path
 		p.mu.Unlock()
-		req, err := http.NewRequestWithContext(ctx, method, url, rdr)
+		// Bound every individual RPC: a hung serve must fail this request only,
+		// never pin a gateway goroutine indefinitely.
+		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, method, url, rdr)
 		if err != nil {
+			cancel()
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -204,7 +211,7 @@ func (p *FreeCodeBridge) callJSON(ctx context.Context, method, path string, body
 			// Nothing was listening: try to boot the app's serve
 			// ourselves, then retry once with the fresh credentials.
 			if p.spawnServe() == nil {
-				if req2, rerr := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(bodyBytes)); rerr == nil {
+				if req2, rerr := http.NewRequestWithContext(reqCtx, method, url, bytes.NewReader(bodyBytes)); rerr == nil {
 					req2.Header.Set("Content-Type", "application/json")
 					req2.Header.Set("Authorization", p.authHeader())
 					if resp2, derr := p.http.Do(req2); derr == nil {
@@ -214,19 +221,19 @@ func (p *FreeCodeBridge) callJSON(ctx context.Context, method, path string, body
 			}
 		}
 		if err != nil {
+			cancel()
 			return fmt.Errorf("freecode service unreachable (start freecode serve first): %w", err)
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			// The serve on the port is somebody else's (the app booted
-			// one with a random password) — the config password cannot
-			// work against it. Replace it with a serve we own: kill the
-			// listener, boot our own with the app's login state, and
-			// use the password it prints.
-			if p.replaceServe() == nil {
-				continue
-			}
+			// The serve on the port may be the app's own instance with a
+			// fresh random password. Reload credentials and retry first;
+			// only replace a serve we spawned ourselves as a last resort.
+			p.mu.Lock()
+			p.password = ""
+			p.mu.Unlock()
 			if err := p.loadService(); err != nil {
 				return err
 			}
@@ -262,6 +269,12 @@ func (p *FreeCodeBridge) ensureEndpoint() error {
 // reads the random server password off stdout. Idempotent: a second call
 // while the probe succeeds is a no-op.
 func (p *FreeCodeBridge) spawnServe() error {
+	p.bootMu.Lock()
+	defer p.bootMu.Unlock()
+	return p.spawnServeLocked()
+}
+
+func (p *FreeCodeBridge) spawnServeLocked() error {
 	p.mu.Lock()
 	endpoint := p.endpoint
 	p.mu.Unlock()
@@ -286,10 +299,11 @@ func (p *FreeCodeBridge) spawnServe() error {
 		"XDG_DATA_HOME="+filepath.Join(home, "Library", "Application Support", "cc.freewriting.freecode.desktop", "core"),
 	)
 	cmd.Env = env
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("freecode serve stdout pipe: %w", err)
+	}
+	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start freecode serve: %w", err)
 	}
@@ -303,21 +317,39 @@ func (p *FreeCodeBridge) spawnServe() error {
 	// Wait for the password line ("server password <hex>") — the serve
 	// prints it right after the listening line. Bounded so a silent
 	// failure cannot hang the caller forever.
+	// Stream stdout line by line instead of buffering all output in memory;
+	// a long-lived serve can log continuously after printing the password.
+	lines := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			select {
+			case lines <- sc.Text():
+			case <-s.done:
+				return
+			}
+		}
+		close(lines)
+	}()
 	pw := ""
 	deadline := time.After(10 * time.Second)
-	for {
-		line := stdoutMatching(&stdout, "server password ")
-		if line != "" {
-			pw = strings.TrimSpace(strings.TrimPrefix(line, "server password "))
-			break
-		}
+	for pw == "" {
 		select {
+		case line, ok := <-lines:
+			if !ok {
+				_ = cmd.Process.Kill()
+				return fmt.Errorf("freecode serve exited before printing password")
+			}
+			if strings.Contains(line, "server password ") {
+				pw = strings.TrimSpace(strings.TrimPrefix(line[strings.Index(line, "server password "):], "server password "))
+			}
+		case <-s.done:
+			return fmt.Errorf("freecode serve exited before printing password")
 		case <-deadline:
 			// The spawn we are giving up on is ours: reap it instead of
 			// leaking an orphan nobody tracks.
 			_ = cmd.Process.Kill()
 			return fmt.Errorf("freecode serve started but printed no password")
-		case <-time.After(200 * time.Millisecond):
 		}
 	}
 	p.mu.Lock()
@@ -333,28 +365,38 @@ func (p *FreeCodeBridge) spawnServe() error {
 // whose password we capture. Used when a call comes back 401 — the
 // config password cannot work against a serve we did not start.
 func (p *FreeCodeBridge) replaceServe() error {
-	u, err := url.Parse(p.endpoint)
+	p.bootMu.Lock()
+	defer p.bootMu.Unlock()
+	p.mu.Lock()
+	endpoint := p.endpoint
+	spawned := p.spawned
+	p.mu.Unlock()
+	if endpoint == "" {
+		return p.loadService()
+	}
+	u, err := url.Parse(endpoint)
 	if err != nil || u.Port() == "" {
 		return fmt.Errorf("freecode endpoint %q has no port to replace", p.endpoint)
 	}
-	killListener("127.0.0.1:" + u.Port())
-	return p.spawnServe()
-}
-
-// killListener stops whatever process listens on addr (loopback only).
-func killListener(addr string) {
-	if !strings.HasPrefix(addr, "127.0.0.1:") {
-		return
-	}
-	out, err := exec.Command("lsof", "-ti", "tcp:"+strings.TrimPrefix(addr, "127.0.0.1:"), "-sTCP:LISTEN").Output()
-	if err != nil {
-		return
-	}
-	for _, pid := range strings.Fields(string(out)) {
-		if n, err := strconv.Atoi(pid); err == nil && n > 0 {
-			_ = syscall.Kill(n, syscall.SIGTERM)
+	// Only terminate a serve we created ourselves. Killing an arbitrary
+	// listener on this port can take down the FreeCode desktop app's own
+	// serve, leaving neither side working.
+	if spawned != nil {
+		select {
+		case <-spawned.done:
+		default:
+			_ = spawned.cmd.Process.Signal(syscall.SIGTERM)
+			select {
+			case <-spawned.done:
+			case <-time.After(2 * time.Second):
+				_ = spawned.cmd.Process.Kill()
+			}
 		}
+		p.mu.Lock()
+		p.spawned = nil
+		p.mu.Unlock()
 	}
+	return p.spawnServeLocked()
 }
 
 // probe checks whether something listens on addr.
@@ -399,9 +441,9 @@ func (p *FreeCodeBridge) Models(ctx context.Context, acc *Account) ([]string, er
 		} `json:"data"`
 	}
 	if err := p.callJSON(ctx, http.MethodGet, "/api/model", nil, &out); err != nil {
-		// The serve may have died or been replaced since startup; try
-		// booting our own before giving up.
-		if p.replaceServe() == nil {
+		// The serve may have died since startup; try booting our own
+		// before giving up (spawnServe is a no-op if a listener exists).
+		if serr := p.spawnServe(); serr == nil {
 			if err2 := p.callJSON(ctx, http.MethodGet, "/api/model", nil, &out); err2 == nil {
 				err = nil
 			}

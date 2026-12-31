@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"syscall"
 	"testing"
@@ -89,5 +92,33 @@ func TestStopAfterChildExited(t *testing.T) {
 	case <-s.done:
 	default:
 		t.Fatal("done closed expected")
+	}
+}
+
+// TestCallJSONHungServeIsBounded: a serve that accepts the connection but
+// never answers must fail the individual request promptly instead of pinning
+// the gateway goroutine forever.
+func TestCallJSONHungServeIsBounded(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-block
+	}))
+	// Unblock the handler before closing the server, otherwise Close waits
+	// forever on the still-running request.
+	defer func() {
+		close(block)
+		srv.Close()
+	}()
+
+	p := NewFreeCodeBridge(FreeCodeBridgeConfig{ID: "test", Endpoint: srv.URL})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := p.callJSON(ctx, http.MethodGet, "/api/model", nil, nil)
+	if err == nil {
+		t.Fatal("expected an error from a hung serve")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("callJSON did not return promptly: %v", elapsed)
 	}
 }

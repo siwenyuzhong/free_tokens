@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"freetokens/internal/types"
@@ -55,10 +56,14 @@ type PhanthyBridge struct {
 	username  string
 	password  string
 	serveProc *os.Process // serve we spawned ourselves; kept alive for the process lifetime
+
+	// bootMu serialises serve boot/replacement so concurrent requests never
+	// spawn competing serves on the same port.
+	bootMu sync.Mutex
 }
 
 func NewPhanthyBridge(cfg PhanthyBridgeConfig) *PhanthyBridge {
-	return &PhanthyBridge{cfg: cfg, http: &http.Client{Timeout: 0}, username: "phanthy-codeo"}
+	return &PhanthyBridge{cfg: cfg, http: &http.Client{Timeout: 45 * time.Second}, username: "phanthy-codeo"}
 }
 
 func (p *PhanthyBridge) ID() string   { return p.cfg.ID }
@@ -139,6 +144,12 @@ func (p *PhanthyBridge) authHeader() string {
 // No password by default (the serve prints a warning and serves open);
 // inherits the app's login state via XDG_DATA_HOME. Idempotent.
 func (p *PhanthyBridge) spawnServe() error {
+	p.bootMu.Lock()
+	defer p.bootMu.Unlock()
+	return p.spawnServeLocked()
+}
+
+func (p *PhanthyBridge) spawnServeLocked() error {
 	p.mu.Lock()
 	endpoint := p.endpoint
 	p.mu.Unlock()
@@ -183,12 +194,25 @@ func (p *PhanthyBridge) spawnServe() error {
 // Used when a call comes back 401 — the config credentials cannot work
 // against a serve we did not start.
 func (p *PhanthyBridge) replaceServe() error {
-	u, err := url.Parse(p.endpoint)
+	p.bootMu.Lock()
+	defer p.bootMu.Unlock()
+	p.mu.Lock()
+	endpoint := p.endpoint
+	p.mu.Unlock()
+	u, err := url.Parse(endpoint)
 	if err != nil || u.Port() == "" {
-		return fmt.Errorf("phanthy endpoint %q has no port to replace", p.endpoint)
+		return fmt.Errorf("phanthy endpoint %q has no port to replace", endpoint)
 	}
-	killListener("127.0.0.1:" + u.Port())
-	return p.spawnServe()
+	// Only kill a serve we started ourselves; killing a listener owned by
+	// the desktop app takes down both sides when the replacement fails.
+	p.mu.Lock()
+	proc := p.serveProc
+	p.serveProc = nil
+	p.mu.Unlock()
+	if proc != nil {
+		_ = proc.Signal(syscall.SIGTERM)
+	}
+	return p.spawnServeLocked()
 }
 
 // callJSON is the single RPC helper: reloads the descriptor and retries once
@@ -213,8 +237,10 @@ func (p *PhanthyBridge) callJSON(ctx context.Context, method, path string, body 
 		p.mu.Lock()
 		url := p.endpoint + path
 		p.mu.Unlock()
-		req, err := http.NewRequestWithContext(ctx, method, url, rdr)
+		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, method, url, rdr)
 		if err != nil {
+			cancel()
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -222,7 +248,7 @@ func (p *PhanthyBridge) callJSON(ctx context.Context, method, path string, body 
 		resp, err := p.http.Do(req)
 		if err != nil {
 			if p.spawnServe() == nil {
-				if req2, rerr := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(bodyBytes)); rerr == nil {
+				if req2, rerr := http.NewRequestWithContext(reqCtx, method, url, bytes.NewReader(bodyBytes)); rerr == nil {
 					req2.Header.Set("Content-Type", "application/json")
 					req2.Header.Set("Authorization", p.authHeader())
 					if resp2, derr := p.http.Do(req2); derr == nil {
@@ -232,17 +258,15 @@ func (p *PhanthyBridge) callJSON(ctx context.Context, method, path string, body 
 			}
 		}
 		if err != nil {
+			cancel()
 			return fmt.Errorf("phanthy service unreachable (is PhanthyWork running?): %w", err)
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			// The serve on the port belongs to somebody else (the
-			// app booted one with fresh credentials) — replace it
-			// with one we own before retrying.
-			if p.replaceServe() == nil {
-				continue
-			}
+			// Reload credentials first; only replace a serve we spawned
+			// ourselves, never kill an arbitrary listener on the port.
 			if err := p.loadService(); err != nil {
 				return err
 			}
