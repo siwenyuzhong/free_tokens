@@ -399,7 +399,16 @@ func (p *FreeCodeBridge) Models(ctx context.Context, acc *Account) ([]string, er
 		} `json:"data"`
 	}
 	if err := p.callJSON(ctx, http.MethodGet, "/api/model", nil, &out); err != nil {
-		return nil, err
+		// The serve may have died or been replaced since startup; try
+		// booting our own before giving up.
+		if p.replaceServe() == nil {
+			if err2 := p.callJSON(ctx, http.MethodGet, "/api/model", nil, &out); err2 == nil {
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	var ids []string
 	for _, m := range out.Data {
@@ -427,11 +436,29 @@ func (p *FreeCodeBridge) waitSession(ctx context.Context, sid string, poll time.
 	}
 	deadline := time.Now().Add(20 * time.Minute)
 	var last []message
+	retries := 0
 	for {
 		msgs, err := p.readMessages(ctx, sid)
 		if err != nil {
-			return nil, err
+			// A cancelled client is a real cancellation; anything
+			// else (a dropped poll while the agent is still working,
+			// a serve restart) is transient — keep waiting, the way
+			// the app's own UI does, instead of failing the whole run.
+			if ctx.Err() != nil {
+				return last, err
+			}
+			if retries >= 30 {
+				return last, err
+			}
+			retries++
+			select {
+			case <-ctx.Done():
+				return last, ctx.Err()
+			case <-time.After(poll):
+			}
+			continue
 		}
+		retries = 0
 		if len(msgs) == 0 {
 			return nil, fmt.Errorf("session produced no messages")
 		}

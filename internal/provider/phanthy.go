@@ -177,6 +177,20 @@ func (p *PhanthyBridge) spawnServe() error {
 	return nil
 }
 
+// replaceServe swaps the listener on the configured port for one this
+// bridge owns: kills whatever holds the port (the app's own serve with
+// fresh credentials, or an older boot of ours) and spawns a fresh one.
+// Used when a call comes back 401 — the config credentials cannot work
+// against a serve we did not start.
+func (p *PhanthyBridge) replaceServe() error {
+	u, err := url.Parse(p.endpoint)
+	if err != nil || u.Port() == "" {
+		return fmt.Errorf("phanthy endpoint %q has no port to replace", p.endpoint)
+	}
+	killListener("127.0.0.1:" + u.Port())
+	return p.spawnServe()
+}
+
 // callJSON is the single RPC helper: reloads the descriptor and retries once
 // on 401 (service restarted with fresh credentials).
 func (p *PhanthyBridge) callJSON(ctx context.Context, method, path string, body any, out any) error {
@@ -223,6 +237,12 @@ func (p *PhanthyBridge) callJSON(ctx context.Context, method, path string, body 
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			// The serve on the port belongs to somebody else (the
+			// app booted one with fresh credentials) — replace it
+			// with one we own before retrying.
+			if p.replaceServe() == nil {
+				continue
+			}
 			if err := p.loadService(); err != nil {
 				return err
 			}
